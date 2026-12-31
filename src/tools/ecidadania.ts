@@ -39,7 +39,8 @@ import { tagUntrustedFields, tagUntrustedList, neutralizeUntrustedText, sanitize
 import { CACHE_ON_DEMAND } from "../types.js";
 import type { Env } from "../types.js";
 import { transporteSenado } from "../throttle/transporte.js";
-import { caminhoDaListagem, lerEventoDeAgora, lerSituacoesDeAgora, type EventoListingItem } from "../scraper/eventos-listagem.js";
+import { caminhoDaListagem, lerPaginaDeEventos } from "./eventos-portal.js";
+import { lerEventoDeAgora, type EventoListingItem } from "../scraper/eventos-listagem.js";
 import { comoNaListagem, eventoEmAberto, EVENTO_REMOVIDO, precisaDaPagina, SITUACOES_DO_EVENTO, type EventoDeAgora } from "../scraper/evento-situacao.js";
 import { coberturaDoArquivo, type ReadMeta, readCurrentStatus, resolveList, SERVIDOR_HOSPEDADO_MCP, writeDetalheThrough } from "../scraper/store.js";
 import { apoiosPublicados, detalheParaCorpus, statusDaLinhaDoTempo, type IdeiaDetalhe } from "../scraper/ideia-detalhe.js";
@@ -1072,7 +1073,7 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
     for (let p = 1; p <= TETO_LISTAGEM; p++) {
       let leitura;
       try {
-        leitura = await cachedFetchWithMeta("ecidadania_eventos_listagem_v4", { pagina: p, via }, CACHE_ON_DEMAND, () => lerSituacoesDeAgora(p));
+        leitura = await cachedFetchWithMeta("ecidadania_eventos_listagem_v4", { pagina: p, via }, CACHE_ON_DEMAND, () => lerPaginaDeEventos(p));
       } catch (e) {
         if (p === 1 && status === "em andamento") {
           if (e instanceof Error && "retryable" in e && e.retryable === false && !("hint" in e)) {
@@ -1164,7 +1165,9 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
       }
       if (!listado) return eventoEmAberto(e.status) ? incerto(e) : e;
       if (!listado.status || precisaDaPagina(e, listado)) return incerto(e);
-      const { status, data, hora } = comoNaListagem(e, listado);
+      // Se mudou o dia e o cartão omitiu a nova hora, não herdar a hora antiga.
+      const base = listado.data && listado.data !== e.data && !listado.hora ? { data: e.data, hora: null } : e;
+      const { status, data, hora } = comoNaListagem(base, listado);
       return { ...e, status, data, hora, statusLidoEm: listado.lidoEm };
     });
     if (atualizacao.semConfirmacao) atualizacao.parcial = true;
