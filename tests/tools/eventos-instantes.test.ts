@@ -157,3 +157,20 @@ it.each([
       .toEqual([mudou ? em(5) : copia.coletadoEmResumo]);
   });
 });
+
+it("a atualização do acervo entre dois pedidos prevalece sobre o cartão e o detalhe em cache", async () => {
+  const linhas = linhasDeExemplo();
+  linhas["eventos/eventos"][0].status = "agendado";
+  const db = bancoC3(linhas);
+  await caso(db, u => new Response(u.searchParams.has("p") ? cartao(900, "AGENDADO") : detalhe(900)), async pedir => {
+    expect((await pedir(0)).eventos[0].comissao).toBe("CCT");
+    expect((await pedir(1, 900)).status).toBe("agendado");
+    db.prepare("UPDATE c3_eventos SET comissao = 'CAE', status = 'suspenso', coletadoEmResumo = ? WHERE id = 900").run(em(2));
+    const lista = await pedir(3);
+    expect(lista.eventos[0]).toMatchObject({ comissao: "CAE", status: "suspenso", situacaoNaoConfirmada: true });
+    expect(lista.atualizacao.parcial).toBe(true);
+    const item = await pedir(4, 900);
+    expect(item).toMatchObject({ comissao: "CAE", status: "suspenso", situacaoNaoConfirmada: true });
+    expect(item.statusLidoEm).toBeUndefined();
+  });
+});

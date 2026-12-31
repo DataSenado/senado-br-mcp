@@ -46,7 +46,7 @@ export function situacaoDoId(id: unknown): SituacaoDoEvento | null {
   return POR_ID[Number(id)] ?? null;
 }
 
-/** Encerrado, cancelado e removido não mudam mais; os outros ainda podem mudar ao longo do dia. */
+/** Prioridade para consultar detalhes. A listagem também pode revelar reabertura ou nova comissão. */
 export function eventoEmAberto(status: string | null | undefined): boolean {
   return status !== "encerrado" && status !== "cancelado" && status !== EVENTO_REMOVIDO;
 }

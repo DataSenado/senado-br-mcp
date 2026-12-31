@@ -587,6 +587,12 @@ export function porVolume<T extends Pick<ConsultaResumo, "id" | "totalVotos">>(i
 const TETO_PAGINAS_DE_EVENTO = 10;
 const TETO_LISTAGEM = 2;
 
+// O job pode publicar outro corte durante a validade do cache do portal.
+// Só compare instantes da mesma informação, nunca a coleta dos comentários.
+function anteriorAoResumo(leitura: string, evento: OrigensDoBloco): boolean {
+  return !!evento.coletadoEmResumo && Date.parse(leitura) < Date.parse(evento.coletadoEmResumo);
+}
+
 // Uma leitura direta não comprova que a fila autorizou a consulta ao portal.
 function viaDoPortal() {
   return transporteSenado.getStore()?.fila ? "fila" : "direta";
@@ -1097,7 +1103,9 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
         listados.set(e.id, { ...e, lidoEm: fetchedAt });
         const copia = unidos.get(e.id);
         if (copia) {
-          if (e.comissao && e.comissao !== copia.comissao) unidos.set(e.id, { ...copia, comissao: e.comissao, comissaoLidaEm: fetchedAt });
+          if (e.comissao && e.comissao !== copia.comissao && !anteriorAoResumo(fetchedAt, copia)) {
+            unidos.set(e.id, { ...copia, comissao: e.comissao, comissaoLidaEm: fetchedAt });
+          }
           continue;
         }
         const novo: EventoDaLista = {
@@ -1136,7 +1144,9 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
     }));
     const lidos = recorte.map(e => {
       const listado = listados.get(e.id);
-      const pagina = paginas.get(e.id);
+      const detalhe = paginas.get(e.id);
+      const pagina = detalhe && !anteriorAoResumo(detalhe.fetchedAt, e) ? detalhe : undefined;
+      if (!pagina && listado && anteriorAoResumo(listado.lidoEm, e)) return incerto(e);
       // As chaves expiram em instantes distintos. Um detalhe anterior não pode
       // reverter a situação mais nova nem atribuir a ela o horário antigo.
       if (pagina && listado && pagina.fetchedAt < listado.lidoEm) {
@@ -1157,6 +1167,7 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
       const { status, data, hora } = comoNaListagem(e, listado);
       return { ...e, status, data, hora, statusLidoEm: listado.lidoEm };
     });
+    if (atualizacao.semConfirmacao) atualizacao.parcial = true;
     return { eventos: lidos, fontes, atualizacao, repetir: transitoria && !recusa };
   }
 
@@ -1177,7 +1188,7 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
   // G7. senado_ecidadania_listar_eventos
   server.tool(
     "senado_ecidadania_listar_eventos",
-    "Lista eventos interativos do e-Cidadania (audiências públicas, sabatinas, lives) — acervo disponível ou amostra de destaques quando a cópia está indisponível. Retorna `{ total, count, pagina, aviso?, eventos }` (`total` = eventos filtrados no acervo ou nulo na amostra), cada evento com `id`, `titulo`, `data`, `hora`, `comissao` (sigla), `comentarios`, `status` (`sem data prevista`/`agendado`/`em andamento`/`encerrado`/`cancelado`/`suspenso`, as palavras do portal, ou `removido` = retirado do portal, com os últimos dados conhecidos) e `url`; aceita filtro por `status` (\"o que está acontecendo agora\" = `em andamento`), por `comissao` (sigla inteira, inclusive em lista conjunta, sem distinguir maiúsculas de minúsculas). Empates em data ou comentários usam ID crescente. Aceita `limite` (padrão 20) e `pagina`. Para um ranking dos mais comentados, ordene por comentários (`ordenarPor: \"comentarios\"`, `ordem: \"desc\"`). Para o detalhe completo de um evento use `senado_ecidadania_obter_evento`. A cópia diária é complementada por ID com até duas páginas do portal e até dez detalhes após o filtro de comissão. Confira em `atualizacao` as páginas lidas, falhas e limites. Os totais valem para o recorte disponível. A busca por eventos em andamento inclui apenas confirmações. Confira `aviso` e `situacaoNaoConfirmada`. Cada bloco informa a origem e a coleta disponíveis, como `origemResumo` e `coletadoEmComentarios`. A leitura da situação tem hora própria em `statusLidoEm` e uma correção da comissão em `comissaoLidaEm`. Em `sem data prevista`, a `data`, quando vem, é a que a página do evento ainda mostra, não um dia marcado.",
+    "Lista eventos interativos do e-Cidadania (audiências públicas, sabatinas, lives) — acervo disponível ou amostra de destaques quando a cópia está indisponível. Retorna `{ total, count, pagina, aviso?, eventos }` (`total` = eventos filtrados no acervo ou nulo na amostra), cada evento com `id`, `titulo`, `data`, `hora`, `comissao` (sigla), `comentarios`, `status` (`sem data prevista`/`agendado`/`em andamento`/`encerrado`/`cancelado`/`suspenso`, as palavras do portal, ou `removido` = retirado do portal, com os últimos dados conhecidos) e `url`; aceita filtro por `status` (\"o que está acontecendo agora\" = `em andamento`), por `comissao` (sigla inteira, inclusive em lista conjunta, sem distinguir maiúsculas de minúsculas). Empates em data ou comentários usam ID crescente. Aceita `limite` (padrão 20) e `pagina`. Para um ranking dos mais comentados, ordene por comentários (`ordenarPor: \"comentarios\"`, `ordem: \"desc\"`). Para o detalhe completo de um evento use `senado_ecidadania_obter_evento`. O acervo é atualizado por ID na resposta com até duas páginas do portal e até dez detalhes após o filtro de comissão. Confira em `atualizacao` as páginas lidas, falhas e limites. Os totais valem para o recorte disponível. A busca por eventos em andamento inclui apenas confirmações. Confira `aviso` e `situacaoNaoConfirmada`. Cada bloco informa a origem e a coleta disponíveis, como `origemResumo` e `coletadoEmComentarios`. A leitura da situação tem hora própria em `statusLidoEm` e uma correção da comissão em `comissaoLidaEm`. Em `sem data prevista`, a `data`, quando vem, é a que a página do evento ainda mostra, não um dia marcado.",
     {
       status: z.enum([...SITUACOES_DO_EVENTO, EVENTO_REMOVIDO, "todos"]).optional().describe("Filtrar por status, nas palavras do portal (`removido` = retirado do portal). Para o que ainda vai acontecer, some `agendado`, `sem data prevista` e `suspenso`"),
       comissao: z.string().trim().min(1).optional().describe("Sigla integral da comissão, inclusive em lista conjunta"),
@@ -1285,7 +1296,7 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
   // G9. senado_ecidadania_obter_evento
   server.tool(
     "senado_ecidadania_obter_evento",
-    "Obtém o detalhe completo de um evento interativo do e-Cidadania (audiência, sabatina, live). Retorna um objeto com `id`, `titulo`, `descricao`, `data`, `hora`, `comissao` e `comissaoNomeCompleto`, `local`, `status` (`sem data prevista`/`agendado`/`em andamento`/`encerrado`/`cancelado`/`suspenso`, as palavras do portal, ou `removido` = retirado do portal, com os últimos dados conhecidos), `comentarios`, `url`, mais `pauta` (até 15 itens), `convidados` e `videoUrl` (embed do YouTube quando houver, senão `null`) — campos não preenchidos vêm `null` e `id` inexistente retorna erro. O detalhe combina a cópia diária com a página do evento, quando disponível. Confira `origemResumo`, `origemDetalhe`, `origemComentarios` e os respectivos campos `coletadoEm…`. A situação tem hora própria em `statusLidoEm` e a sigla lida na página em `comissaoLidaEm`. Se vier `situacaoNaoConfirmada`, confira o aviso e compare com a leitura mais recente da lista. Comentários ausentes ficam nulos. Em `sem data prevista`, a `data`, quando vem, é a que a página ainda mostra, não um dia marcado. Obtenha o `id` antes via `senado_ecidadania_listar_eventos`. Para apenas listar/rankear eventos (sem descrição/pauta/convidados) use `senado_ecidadania_listar_eventos`, não esta.",
+    "Obtém o detalhe completo de um evento interativo do e-Cidadania (audiência, sabatina, live). Retorna um objeto com `id`, `titulo`, `descricao`, `data`, `hora`, `comissao` e `comissaoNomeCompleto`, `local`, `status` (`sem data prevista`/`agendado`/`em andamento`/`encerrado`/`cancelado`/`suspenso`, as palavras do portal, ou `removido` = retirado do portal, com os últimos dados conhecidos), `comentarios`, `url`, mais `pauta` (até 15 itens), `convidados` e `videoUrl` (embed do YouTube quando houver, senão `null`) — campos não preenchidos vêm `null` e `id` inexistente retorna erro. O detalhe combina a cópia do acervo com a página do evento, quando disponível. Confira `origemResumo`, `origemDetalhe`, `origemComentarios` e os respectivos campos `coletadoEm…`. A situação tem hora própria em `statusLidoEm` e a sigla lida na página em `comissaoLidaEm`. Se vier `situacaoNaoConfirmada`, confira o aviso e compare com a leitura mais recente da lista. Comentários ausentes ficam nulos. Em `sem data prevista`, a `data`, quando vem, é a que a página ainda mostra, não um dia marcado. Obtenha o `id` antes via `senado_ecidadania_listar_eventos`. Para apenas listar/rankear eventos (sem descrição/pauta/convidados) use `senado_ecidadania_listar_eventos`, não esta.",
     { id: z.number().int().positive().describe("Identificador do evento (campo `id` de senado_ecidadania_listar_eventos)") },
     async (params) => {
       try {
@@ -1297,13 +1308,12 @@ export function registerECidadaniaTools(server: SenadoToolHost, _baseUrl: string
           // Evento em aberto: a página dele, agora (situação, data, local e convidados ainda mudam).
           const agora = eventoEmAberto(l.status) ? await paginaDoEventoAgora(params.id) : null;
           const removido = agora === "removido";
-          const lida = agora === "removido" ? null : agora;
+          const lida = agora && !removido && !anteriorAoResumo(agora.fetchedAt, l) ? agora : null;
           const lidoEm = removido ? new Date().toISOString() : lida?.fetchedAt;
           const d = lida?.value ?? { ...l, descricao: l.descricao ?? "", pauta: c3.pauta, convidados: c3.convidados };
           // Sem a tag da sigla, o leitor devolve o nome por extenso em comissao.
           const sigla = lida?.value.comissao;
-          const usarSigla = lida && sigla && sigla !== lida.value.comissaoNomeCompleto &&
-            (!l.coletadoEmResumo || Date.parse(lida.fetchedAt) >= Date.parse(l.coletadoEmResumo));
+          const usarSigla = lida && sigla && sigla !== lida.value.comissaoNomeCompleto;
           const avisos: string[] = [];
           if (!lidoEm) avisos.push(eventoEmAberto(l.status)
             ? "Situação sem confirmação no portal. Os dados são da cópia."

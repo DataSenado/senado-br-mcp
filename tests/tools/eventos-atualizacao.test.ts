@@ -108,7 +108,7 @@ it("a sigla restringe as leituras antes de aplicar o teto", () =>
 it("onze pendências leem dez páginas e sinalizam o restante", () =>
   caso(Array.from({ length: 11 }, (_, i) => copia(i + 1)), id => id ? pagina("CANCELADO") : bloco(22, "ENCERRADO"), async (f, idas) => {
     const s = await f();
-    expect(s.atualizacao).toMatchObject({ foraDoLimite: 1, semConfirmacao: 1 });
+    expect(s.atualizacao).toMatchObject({ foraDoLimite: 1, semConfirmacao: 1, parcial: true });
     expect(s.aviso).toMatch(/limite/);
     expect(idas.length).toBe(11);
   }));
